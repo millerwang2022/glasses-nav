@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>3D 导航演示 · Three.js</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; color: #fff; }
+  #scene { position: fixed; inset: 0; display: block; }
+  .hud { position: fixed; left: 0; right: 0; z-index: 10; pointer-events: none; }
+  .hud-top { top: 0; padding: 14px 16px 8px; }
+  .hud-top h1 { font-size: 22px; letter-spacing: 1px; color: #fff; text-shadow: 0 0 8px rgba(0,229,255,.6); }
+  .hud-top .sub { margin-top: 4px; font-size: 13px; color: #7df9ff; }
+  .hud-top .badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border: 1px solid #00e5ff; border-radius: 10px; font-size: 11px; color: #00e5ff; vertical-align: 2px; }
+  .hud-bottom { bottom: 0; padding: 8px 16px 14px; }
+  .panel { background: rgba(0, 20, 30, 0.55); border: 1px solid rgba(0, 229, 255, 0.35); border-radius: 12px; padding: 10px 12px; }
+  .panel .row1 { display: flex; justify-content: space-between; align-items: baseline; }
+  .panel .instr { font-size: 20px; font-weight: 700; color: #ffb300; }
+  .panel .dist { font-size: 15px; color: #7df9ff; white-space: nowrap; }
+  .panel .row2 { margin-top: 6px; font-size: 13px; color: #c8e6f0; display: flex; justify-content: space-between; }
+  .panel .row2 b { color: #fff; }
+  .keys { margin-top: 8px; font-size: 12px; color: #8fa8b5; text-align: center; }
+  .keys span { color: #d6ecf5; }
+  #err { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: #000; color: #ffb300; font-size: 17px; text-align: center; padding: 24px; line-height: 1.7; }
+  .btns { position: fixed; right: 12px; top: 64px; z-index: 11; display: flex; flex-direction: column; gap: 8px; }
+  .btns button { pointer-events: auto; background: rgba(0, 40, 60, 0.7); color: #7df9ff; border: 1px solid rgba(0, 229, 255, 0.5); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div class="hud hud-top">
+  <h1>3D 导航演示 <span class="badge">Three.js · WebGL</span></h1>
+  <div class="sub">眼镜端 3D 城市 + 发光路线 + 跟随小车</div>
+</div>
+
+<div class="btns">
+  <button id="btn-view">切换视角</button>
+  <button id="btn-pause">暂停</button>
+</div>
+
+<div class="hud hud-bottom">
+  <div class="panel">
+    <div class="row1"><span class="instr" id="instr">出发，直行</span><span class="dist" id="dist">剩余 --</span></div>
+    <div class="row2"><span>视角：<b id="view">跟随</b></span><span>路口：<b id="turn">--</b></span><span>FPS：<b id="fps">--</b></span></div>
+  </div>
+  <div class="keys"><span>↑↓</span> 切换视角 &nbsp;·&nbsp; <span>←→</span> 转动镜头 &nbsp;·&nbsp; <span>确认</span> 暂停/继续</div>
+</div>
+
+<div id="err"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.149.0/three.min.js"></script>
+<script>
+(function () {
+  var errBox = document.getElementById('err');
+  function showErr(msg) {
+    errBox.style.display = 'flex';
+    errBox.textContent = msg;
+  }
+  if (typeof THREE === 'undefined') {
+    showErr('Three.js 没加载出来（需要联网）。\n请检查网络后刷新。');
+    return;
+  }
+  var renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('scene'), antialias: true, alpha: true });
+  } catch (e) {
+    showErr('当前浏览器不支持 WebGL，跑不了 3D。');
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0); // 透明底：加色显示下黑色不可见，3D 物体浮在现实上
+
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+
+  function resize() {
+    var w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  /* ---------- 地面网格 ---------- */
+  scene.add(new THREE.GridHelper(400, 20, 0x00e5ff, 0x14384a));
+
+  /* ---------- 楼宇（亮色块 + 白色描边，加色屏上最显眼） ---------- */
+  var palette = [0x00e5ff, 0xff2d95, 0xffd400, 0x00e676, 0xffffff, 0x7c4dff];
+  function hash2(x, z) { // 确定性伪随机，刷新后城市不变
+    var s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  }
+  var roadAt = function (v) { return Math.abs(v % 50) < 0.01; }; // 道路中心线在 50 的倍数上（备用）
+  for (var gx = -2; gx <= 1; gx++) {
+    for (var gz = -2; gz <= 1; gz++) {
+      var cx = gx * 50 + 25, cz = gz * 50 + 25;
+      var h = 10 + Math.floor(hash2(gx, gz) * 26); // 10~36
+      var w = 18 + hash2(gx + 9, gz) * 14;
+      var d = 18 + hash2(gx, gz + 9) * 14;
+      var color = palette[Math.floor(hash2(gx + 3, gz + 7) * palette.length)];
+      var geo = new THREE.BoxGeometry(w, h, d);
+      var mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.88 });
+      var b = new THREE.Mesh(geo, mat);
+      b.position.set(cx, h / 2, cz);
+      scene.add(b);
+      var edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: 0xffffff })
+      );
+      edges.position.copy(b.position);
+      scene.add(edges);
+      // 楼顶小天线，增加辨识度
+      if (hash2(gx, gz + 4) > 0.5) {
+        var ant = new THREE.Mesh(
+          new THREE.BoxGeometry(1, 6, 1),
+          new THREE.MeshBasicMaterial({ color: 0xffffff })
+        );
+        ant.position.set(cx, h + 3, cz);
+        scene.add(ant);
+      }
+    }
+  }
+
+  /* ---------- 路线：发光橙色管线 ---------- */
+  var waypoints = [
+    new THREE.Vector3(-100, 1.5, 50),
+    new THREE.Vector3(0, 1.5, 50),
+    new THREE.Vector3(0, 1.5, -50),
+    new THREE.Vector3(100, 1.5, -50)
+  ];
+  var curve = new THREE.CatmullRomCurve3(waypoints, false, 'catmullrom', 0.1);
+  var totalLen = curve.getLength();
+  var tube = new THREE.Mesh(
+    new THREE.TubeGeometry(curve, 120, 1.6, 8, false),
+    new THREE.MeshBasicMaterial({ color: 0xff8c00 })
+  );
+  scene.add(tube);
+
+  // 起点（绿）与终点（红）标记
+  function marker(x, z, color) {
+    var m = new THREE.Mesh(
+      new THREE.ConeGeometry(4, 10, 4),
+      new THREE.MeshBasicMaterial({ color: color })
+    );
+    m.position.set(x, 6, z);
+    m.rotation.y = Math.PI / 4;
+    scene.add(m);
+  }
+  marker(-100, 50, 0x00e676);
+  marker(100, -50, 0xff3d00);
+
+  /* ---------- 小车（黄盒 + 白车顶，朝前） ---------- */
+  var car = new THREE.Group();
+  var body = new THREE.Mesh(
+    new THREE.BoxGeometry(4, 1.6, 7),
+    new THREE.MeshBasicMaterial({ color: 0xffd400 })
+  );
+  body.position.y = 1.2;
+  car.add(body);
+  var roof = new THREE.Mesh(
+    new THREE.BoxGeometry(3, 1.2, 3.5),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })
+  );
+  roof.position.set(0, 2.4, -0.5);
+  car.add(roof);
+  scene.add(car);
+
+  /* ---------- 逐向信息：按弧长算当前路段与下一路口 ---------- */
+  var segLens = [];
+  for (var i = 0; i < waypoints.length - 1; i++) segLens.push(waypoints[i].distanceTo(waypoints[i + 1]));
+  var segTotal = segLens.reduce(function (a, b) { return a + b; }, 0);
+  var bounds = [0];
+  for (var j = 0; j < segLens.length; j++) bounds.push(bounds[j] + segLens[j] / segTotal);
+  function turnDir(i) { // 路段 i 末尾的转向（i 从 0 起，返回该路段末尾要转的方向）
+    if (i >= waypoints.length - 2) return '到达';
+    var d1 = new THREE.Vector3().subVectors(waypoints[i + 1], waypoints[i]).setY(0).normalize();
+    var d2 = new THREE.Vector3().subVectors(waypoints[i + 2], waypoints[i + 1]).setY(0).normalize();
+    // y 分量 = d1.z*d2.x - d1.x*d2.z；>0 为左转（北向为 -z、东向为 +x 时）
+    var crossY = d1.z * d2.x - d1.x * d2.z;
+    return crossY > 0 ? '左转' : '右转';
+  }
+  var segInstr = ['出发，沿当前路直行', '左转后直行', '右转后直行'];
+  function navInfo(t) {
+    var seg = 0;
+    for (var i = 0; i < bounds.length - 1; i++) {
+      if (t >= bounds[i] && t < bounds[i + 1]) { seg = i; break; }
+      seg = bounds.length - 2;
+    }
+    var remain = Math.max(0, Math.round((1 - t) * totalLen));
+    var toTurn = seg < bounds.length - 2
+      ? Math.max(0, Math.round((bounds[seg + 1] - t) * totalLen)) + '米'
+      : '终点';
+    return { instr: segInstr[seg] || '直行', turn: turnDir(seg), toTurn: toTurn, remain: remain };
+  }
+
+  /* ---------- 视角与交互 ---------- */
+  var views = ['follow', 'orbit', 'top'];
+  var viewNames = { follow: '跟随', orbit: '环绕', top: '俯瞰' };
+  var viewIdx = 0;
+  var orbitAngle = 0.6;
+  var followAzim = 0;
+  var paused = false;
+  var t = 0;
+  var speed = 14; // 米/秒
+  var clock = new THREE.Clock();
+
+  var elInstr = document.getElementById('instr');
+  var elDist = document.getElementById('dist');
+  var elView = document.getElementById('view');
+  var elTurn = document.getElementById('turn');
+  var elFps = document.getElementById('fps');
+  var btnPause = document.getElementById('btn-pause');
+
+  function setView(i) {
+    viewIdx = (i + views.length) % views.length;
+    elView.textContent = viewNames[views[viewIdx]];
+  }
+  function togglePause() {
+    paused = !paused;
+    btnPause.textContent = paused ? '继续' : '暂停';
+  }
+  document.getElementById('btn-view').addEventListener('click', function () { setView(viewIdx + 1); });
+  btnPause.addEventListener('click', togglePause);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowUp') { setView(viewIdx + 1); e.preventDefault(); }
+    else if (e.key === 'ArrowDown') { setView(viewIdx - 1); e.preventDefault(); }
+    else if (e.key === 'ArrowLeft') { orbitAngle -= 0.18; followAzim = Math.max(-1.1, followAzim - 0.2); e.preventDefault(); }
+    else if (e.key === 'ArrowRight') { orbitAngle += 0.18; followAzim = Math.min(1.1, followAzim + 0.2); e.preventDefault(); }
+    else if (e.key === 'Enter') { togglePause(); e.preventDefault(); }
+  });
+
+  /* ---------- 主循环 ---------- */
+  var frames = 0, fpsTime = 0;
+  function animate() {
+    requestAnimationFrame(animate);
+    var dt = Math.min(clock.getDelta(), 0.1);
+    if (!paused) {
+      t += (speed * dt) / totalLen;
+      if (t >= 1) t = 0;
+      orbitAngle += dt * 0.08; // 环绕视角缓慢自转
+    }
+    var pos = curve.getPointAt(t);
+    var tan = curve.getTangentAt(t);
+    car.position.set(pos.x, 1.5, pos.z);
+    car.lookAt(pos.x + tan.x, 1.5, pos.z + tan.z);
+
+    var mode = views[viewIdx];
+    if (mode === 'follow') {
+      var back = new THREE.Vector3().copy(tan).multiplyScalar(-26);
+      var side = new THREE.Vector3(-tan.z, 0, tan.x).multiplyScalar(Math.sin(followAzim) * 18);
+      camera.position.copy(pos).add(back).add(side);
+      camera.position.y = 15 + Math.cos(followAzim) * 3;
+      camera.lookAt(pos.x, 2, pos.z);
+    } else if (mode === 'orbit') {
+      camera.position.set(Math.cos(orbitAngle) * 150, 105, Math.sin(orbitAngle) * 150);
+      camera.lookAt(0, 0, 0);
+    } else {
+      camera.position.set(0, 230, 0.01);
+      camera.lookAt(0, 0, 0);
+    }
+
+    var info = navInfo(t);
+    elInstr.textContent = paused ? '已暂停' : info.instr;
+    elDist.textContent = '剩余 ' + info.remain + '米';
+    elTurn.textContent = info.turn + ' · ' + info.toTurn;
+
+    frames++;
+    fpsTime += dt;
+    if (fpsTime >= 1) {
+      elFps.textContent = Math.round(frames / fpsTime);
+      frames = 0; fpsTime = 0;
+    }
+    renderer.render(scene, camera);
+  }
+  animate();
+})();
+</script>
+</body>
+</html>
