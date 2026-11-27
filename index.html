@@ -440,6 +440,7 @@ window.addEventListener('deviceorientation', function (e) {
 
 /* ---------- 目的地搜索 ---------- */
 function doSearch() {
+  $('dest-input').blur(); // 关掉输入法/听写框，避免焦点粘在输入框上
   const kw = $('dest-input').value.trim();
   if (!kw) { showMsg($('home-msg'), '先输入目的地。'); return; }
   if (!state.amapReady) { showMsg($('home-msg'), '地图还没好（可能缺 Key），见 README。'); return; }
@@ -742,9 +743,25 @@ function stopDemo() {
 
 /* ---------- 键盘 / D-pad ---------- */
 document.addEventListener('keydown', function (e) {
-  // 输入框正在编辑时，让系统输入法接管（回车由输入框自己的监听处理）
-  if (document.activeElement === $('dest-input')) return;
+  const input = $('dest-input');
   const k = e.key;
+  // 输入框有焦点时：方向键 = 先退出输入框，再移动 D-pad 焦点（否则焦点永远移不出去）；
+  // Esc = 退出输入；回车仍由输入框自己的监听处理（搜索）。
+  if (document.activeElement === input) {
+    if (k === 'ArrowDown' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowLeft') {
+      e.preventDefault();
+      input.blur();
+      const base = focusables.indexOf(input);
+      const start = base >= 0 ? base : focusIdx;
+      let i = start + ((k === 'ArrowDown' || k === 'ArrowRight') ? 1 : -1);
+      if (i < 0) i = focusables.length - 1;
+      if (i >= focusables.length) i = 0;
+      setFocus(i);
+      return;
+    }
+    if (k === 'Escape') { e.preventDefault(); input.blur(); return; }
+    return; // 其他键交给输入框自己的监听
+  }
   if (state.screen === 'nav') {
     if (k === 'ArrowUp') { e.preventDefault(); if (state.map) state.map.setZoom((state.map.getZoom() || 16) + 1); }
     else if (k === 'ArrowDown') { e.preventDefault(); if (state.map) state.map.setZoom((state.map.getZoom() || 16) - 1); }
