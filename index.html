@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=600, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>眼镜导航</title>
+<style>
+/* 眼镜导航 Web App · 600x600 · 加色显示：黑底亮字，大字，少亮面 */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 600px; height: 600px; overflow: hidden; background: #000; }
+body {
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #fff; font-size: 20px; line-height: 1.4;
+  -webkit-user-select: none; user-select: none;
+}
+#app { width: 600px; height: 600px; position: relative; background: #000; }
+.screen { position: absolute; inset: 0; display: none; flex-direction: column; background: #000; }
+.screen.active { display: flex; }
+
+/* ---- 顶栏 / 底栏 ---- */
+.topbar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 14px 20px 10px; border-bottom: 1px solid #222;
+}
+.title { font-size: 28px; font-weight: 700; }
+.loc-status { font-size: 16px; color: #9ad1ff; }
+.loc-status.ok { color: #5fd68a; }
+.loc-status.err { color: #ff8a7a; }
+.footbar {
+  margin-top: auto; padding: 10px 20px 16px; text-align: center;
+  font-size: 15px; color: #888;
+}
+
+/* ---- 首页 ---- */
+.home-body { padding: 16px 20px; overflow-y: auto; }
+.hint { font-size: 15px; color: #999; margin: 6px 0 14px; }
+.field-label { display: block; font-size: 18px; color: #ccc; margin: 6px 0; }
+#dest-input {
+  width: 100%; padding: 14px 16px; font-size: 22px; color: #fff;
+  background: #111; border: 2px solid #333; border-radius: 12px; outline: none;
+}
+#dest-input:focus, #dest-input.focused { border-color: #4da3ff; }
+.section-title { font-size: 18px; color: #ccc; margin: 18px 0 8px; }
+.msg { margin-top: 14px; font-size: 17px; color: #ffb84d; min-height: 24px; }
+
+/* ---- 按钮 ---- */
+.btn {
+  font-size: 20px; font-weight: 600; color: #fff; background: #222;
+  border: 2px solid #444; border-radius: 12px; padding: 12px 18px; cursor: pointer;
+}
+.btn.primary { background: #0b5cff; border-color: #0b5cff; }
+.btn.danger { background: #8f1d12; border-color: #c0392b; }
+.btn.ghost { background: transparent; }
+.btn.big { width: 100%; padding: 15px; font-size: 22px; margin: 4px 0; }
+.btn.small { font-size: 17px; padding: 8px 14px; }
+/* D-pad 焦点高亮 */
+.btn.focused, .list-item.focused, #dest-input.focused {
+  border-color: #ff9f1c !important; box-shadow: 0 0 0 3px rgba(255, 159, 28, .45);
+  outline: none;
+}
+
+/* ---- 列表 ---- */
+.list { display: flex; flex-direction: column; gap: 10px; }
+.list-item {
+  padding: 14px 16px; background: #111; border: 2px solid #2a2a2a;
+  border-radius: 12px; text-align: left; color: #fff; width: 100%;
+}
+.list-item .name { font-size: 21px; font-weight: 600; }
+.list-item .addr { font-size: 16px; color: #aaa; margin-top: 2px; }
+.list-item .dist { font-size: 15px; color: #9ad1ff; margin-top: 2px; }
+#results-list { padding: 16px 20px; overflow-y: auto; }
+.empty { color: #888; font-size: 18px; padding: 20px; text-align: center; }
+
+/* ---- 导航页 ---- */
+#map-container { position: absolute; inset: 0; background: #000; }
+/* 高德水印/Logo 保持可见，符合高德使用条款 */
+#nav-banner {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 10;
+  display: flex; align-items: center; gap: 14px;
+  background: rgba(0, 0, 0, .82); padding: 14px 18px; border-bottom: 1px solid #222;
+}
+#nav-arrow { font-size: 44px; line-height: 1; color: #4da3ff; min-width: 48px; text-align: center; }
+.nav-text { flex: 1; min-width: 0; }
+#nav-next { font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nav-next-dist { font-size: 19px; color: #9ad1ff; margin-top: 2px; }
+
+#nav-bottom {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 10;
+  display: flex; background: rgba(0, 0, 0, .82); border-top: 1px solid #222;
+  padding: 10px 8px 12px;
+}
+.nav-stat { flex: 1; text-align: center; min-width: 0; }
+.nav-stat span { display: block; font-size: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-stat label { font-size: 14px; color: #999; }
+
+#offroute-banner, #arrive-banner {
+  position: absolute; left: 50%; transform: translateX(-50%); top: 96px; z-index: 11;
+  background: #8f1d12; color: #fff; font-size: 19px; font-weight: 700;
+  padding: 10px 18px; border-radius: 10px; white-space: nowrap;
+}
+#arrive-banner { background: #1d6b38; }
+.hidden { display: none !important; }
+
+#nav-actions {
+  position: absolute; right: 10px; bottom: 76px; z-index: 10;
+  display: flex; flex-direction: column; gap: 8px;
+}
+/* 位置标记：蓝点 + 朝向箭头 */
+.pos-marker { position: relative; width: 44px; height: 44px; }
+.pos-dot {
+  position: absolute; left: 50%; top: 50%; width: 20px; height: 20px;
+  transform: translate(-50%, -50%); border-radius: 50%;
+  background: #2e7cf6; border: 3px solid #fff;
+  box-shadow: 0 0 0 6px rgba(46, 124, 246, .35);
+}
+.pos-arrow {
+  position: absolute; left: 0; top: 0; width: 44px; height: 44px;
+  text-align: center; font-size: 15px; line-height: 13px; color: #fff;
+  text-shadow: 0 0 4px #000; pointer-events: none;
+}
+
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ 首页：目的地 ============ -->
+  <section id="view-home" class="screen active">
+    <header class="topbar">
+      <div class="title">眼镜导航</div>
+      <div id="loc-status" class="loc-status">定位未开启</div>
+    </header>
+
+    <div class="home-body">
+      <button id="btn-enable-loc" class="btn primary big">启用定位</button>
+      <div class="hint">点一下授权位置（须点按触发），之后自动跟随你的车</div>
+
+      <label class="field-label" for="dest-input">目的地</label>
+      <input id="dest-input" type="text" placeholder="输入目的地，如：深圳北站" autocomplete="off" enterkeyhint="search">
+      <div class="hint">点输入框后可用语音听写 / 手写 / 屏幕键盘</div>
+      <button id="btn-search" class="btn primary big">搜索并规划路线</button>
+
+      <div id="recent-wrap">
+        <div class="section-title">最近去过</div>
+        <div id="recent-list" class="list"></div>
+      </div>
+
+      <div id="home-msg" class="msg"></div>
+    </div>
+
+    <footer class="footbar">方向键移动 · 捏合确认 · 返回键回上一步</footer>
+  </section>
+
+  <!-- ============ 搜索结果 ============ -->
+  <section id="view-results" class="screen">
+    <header class="topbar">
+      <div class="title">选择目的地</div>
+      <button id="btn-back-home" class="btn ghost small">返回</button>
+    </header>
+    <div id="results-list" class="list"></div>
+    <div id="results-msg" class="msg"></div>
+    <footer class="footbar">上下选地点 · 捏合确认开始导航</footer>
+  </section>
+
+  <!-- ============ 导航中 ============ -->
+  <section id="view-nav" class="screen">
+    <div id="map-container"></div>
+
+    <div id="nav-banner">
+      <div id="nav-arrow">↑</div>
+      <div class="nav-text">
+        <div id="nav-next">正在规划路线…</div>
+        <div id="nav-next-dist"></div>
+      </div>
+    </div>
+
+    <div id="nav-bottom">
+      <div class="nav-stat"><span id="nav-remain-dist">--</span><label>剩余</label></div>
+      <div class="nav-stat"><span id="nav-eta">--</span><label>预计</label></div>
+      <div class="nav-stat"><span id="nav-road">--</span><label>当前道路</label></div>
+    </div>
+
+    <div id="offroute-banner" class="hidden">已偏离路线 · 按确认重新规划</div>
+    <div id="arrive-banner" class="hidden">已到达目的地附近</div>
+
+    <div id="nav-actions">
+      <button id="btn-recenter" class="btn ghost small">回到我的位置</button>
+      <button id="btn-voice" class="btn ghost small">语音播报：开</button>
+      <button id="btn-end-nav" class="btn danger small">结束导航</button>
+    </div>
+  </section>
+
+</div>
+<script>
+'use strict';
+/* ============================================================
+   眼镜导航 Web App · 驾车版 · 高德地图 JSAPI 2.0
+   600x600 镜片显示 · 方向键/捏合操作 · 位置来自配对手机
+   ============================================================ */
+
+/* ---------- 配置：把你的高德 JSAPI Key 填到下面 ---------- */
+const CONFIG = {
+  AMAP_KEY: 'd40750e37a4a2a72da364a854d920fa2', // 高德 Web 端(JS API) Key，应用“眼镜导航”，2026-11-27 建
+  DEFAULT_CENTER: [114.0577, 22.5431], // 深圳市中心（定位成功前地图默认位置）
+  DEFAULT_ZOOM: 16,
+  LOC_POLL_MS: 3000,        // 位置刷新间隔（毫秒）
+  OFF_ROUTE_M: 80,          // 偏离路线判定（米）
+  ARRIVE_M: 50,             // 判定到达（米）
+  RECENT_MAX: 5,
+  DEMO_SPEED_MPS: 14,       // 演示模式车速（米/秒）
+};
+
+/* ---------- 状态 ---------- */
+const state = {
+  screen: 'home',
+  map: null,
+  amapReady: false,
+  geolocation: null,
+  driving: null,
+  placeSearch: null,
+  position: null,           // [lng, lat] GCJ-02
+  city: '',
+  heading: null,
+  follow: true,
+  destination: null,        // { name, address, lng, lat }
+  route: null,              // { distance, time, steps, flat, cum, pointStep, stepEndCum, totalDist }
+  currentStep: 0,
+  lastSpokenStep: -1,
+  voiceOn: true,
+  offRoute: false,
+  arrived: false,
+  demo: false,
+  demoTimer: null,
+  locTimer: null,
+  posMarker: null,
+  posArrowEl: null,
+  routeLine: null,
+  traveledLine: null,
+  endMarker: null,
+  recents: [],
+};
+
+/* ---------- 工具 ---------- */
+const $ = (id) => document.getElementById(id);
+function fmtDist(m) {
+  if (m == null || isNaN(m)) return '--';
+  if (m < 1000) return Math.round(m) + '米';
+  return (m / 1000).toFixed(1) + '公里';
+}
+function fmtTime(sec) {
+  if (sec == null || isNaN(sec)) return '--';
+  const min = Math.round(sec / 60);
+  if (min < 60) return min + '分钟';
+  return Math.floor(min / 60) + '小时' + (min % 60) + '分';
+}
+function showMsg(el, text) { if (el) el.textContent = text || ''; }
+
+/* 经纬度转本地平面坐标（米），用于点到线段距离 */
+let cosLat = Math.cos(22.54 * Math.PI / 180);
+function toXY(p) { // p = [lng, lat]
+  return { x: p[0] * 111320 * cosLat, y: p[1] * 110540 };
+}
+function distPointSeg(p, a, b) {
+  const pa = toXY(p), aa = toXY(a), bb = toXY(b);
+  const dx = bb.x - aa.x, dy = bb.y - aa.y;
+  const len2 = dx * dx + dy * dy;
+  let t = 0;
+  if (len2 > 0) t = ((pa.x - aa.x) * dx + (pa.y - aa.y) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const x = aa.x + t * dx, y = aa.y + t * dy;
+  return { dist: Math.hypot(pa.x - x, pa.y - y), t: t };
+}
+
+/* ---------- 屏幕切换 ---------- */
+function showScreen(name) {
+  state.screen = name;
+  document.querySelectorAll('.screen').forEach(function (s) { s.classList.remove('active'); });
+  $('view-' + name).classList.add('active');
+  refreshFocusables();
+}
+
+/* ---------- D-pad 焦点 ---------- */
+let focusables = [];
+let focusIdx = -1;
+function refreshFocusables() {
+  focusables = [];
+  if (state.screen === 'home') {
+    focusables.push($('btn-enable-loc'), $('dest-input'), $('btn-search'));
+    document.querySelectorAll('#recent-list .list-item').forEach(function (el) { focusables.push(el); });
+    const demo = $('btn-demo');
+    if (demo) focusables.push(demo);
+  } else if (state.screen === 'results') {
+    focusables.push($('btn-back-home'));
+    document.querySelectorAll('#results-list .list-item').forEach(function (el) { focusables.push(el); });
+  } else if (state.screen === 'nav') {
+    focusables = [$('btn-recenter'), $('btn-voice'), $('btn-end-nav')];
+  }
+  focusIdx = -1;
+  setFocus(-1);
+}
+function setFocus(i) {
+  focusIdx = i;
+  focusables.forEach(function (el) { if (el) el.classList.remove('focused'); });
+  if (i >= 0 && focusables[i]) {
+    focusables[i].classList.add('focused');
+    if (typeof focusables[i].scrollIntoView === 'function') {
+      focusables[i].scrollIntoView({ block: 'nearest' });
+    }
+  }
+}
+function moveFocus(dir) {
+  if (!focusables.length) return;
+  let i = focusIdx + dir;
+  if (i < 0) i = focusables.length - 1;
+  if (i >= focusables.length) i = 0;
+  setFocus(i);
+}
+function activateFocused() {
+  if (focusIdx < 0 || !focusables[focusIdx]) {
+    if (state.screen === 'nav') recenterMap();
+    return;
+  }
+  const el = focusables[focusIdx];
+  if (el === $('dest-input')) {
+    el.focus(); // 打开眼镜端输入（听写/手写/屏幕键盘）
+  } else {
+    el.click();
+  }
+}
+
+/* ---------- 高德加载 ---------- */
+function loadAMap() {
+  return new Promise(function (resolve, reject) {
+    if (typeof AMap !== 'undefined') { resolve(); return; }
+    const s = document.createElement('script');
+    s.src = 'https://webapi.amap.com/maps?v=2.0&key=' + encodeURIComponent(CONFIG.AMAP_KEY)
+      + '&plugin=AMap.Driving,AMap.PlaceSearch,AMap.Geolocation,AMap.TileLayer';
+    s.onload = function () { resolve(); };
+    s.onerror = function () { reject(new Error('AMap 脚本加载失败')); };
+    document.head.appendChild(s);
+  });
+}
+
+async function initMap() {
+  if (!CONFIG.AMAP_KEY || CONFIG.AMAP_KEY === 'YOUR_AMAP_KEY') {
+    showMsg($('home-msg'), '请先填高德 Key：见 README（lbs.amap.com 免费申请，填到 app.js 顶部 AMAP_KEY）');
+    return;
+  }
+  try {
+    await loadAMap();
+    if (typeof AMap === 'undefined') throw new Error('AMap 未定义');
+    state.map = new AMap.Map('map-container', {
+      zoom: CONFIG.DEFAULT_ZOOM,
+      center: CONFIG.DEFAULT_CENTER,
+      viewMode: '2D',
+      mapStyle: 'amap://styles/dark', // 深色底，镜片上不刺眼
+      resizeEnable: true,
+      dragEnable: true,
+      zoomEnable: true,
+    });
+    // 实时路况图层（驾车有用）
+    try {
+      const traffic = new AMap.TileLayer.Traffic({ zIndex: 10 });
+      state.map.add(traffic);
+    } catch (e) { /* 路况图层失败不影响主流程 */ }
+    state.geolocation = new AMap.Geolocation({
+      enableHighAccuracy: true, timeout: 10000, maximumAge: 0,
+      convert: true, showButton: false, showMarker: false, showCircle: false,
+    });
+    state.driving = new AMap.Driving({ policy: AMap.DrivingPolicy.LEAST_TIME, extensions: 'all' });
+    state.placeSearch = new AMap.PlaceSearch({ pageSize: 6, extensions: 'base' });
+    state.amapReady = true;
+    // 位置标记（蓝点 + 朝向箭头）
+    state.posMarker = new AMap.Marker({
+      content: '<div class="pos-marker"><div class="pos-arrow">▲</div><div class="pos-dot"></div></div>',
+      offset: new AMap.Pixel(-22, -22),
+      zIndex: 100,
+    });
+    state.posArrowEl = state.posMarker.getContent().querySelector('.pos-arrow');
+    state.map.add(state.posMarker);
+  } catch (e) {
+    showMsg($('home-msg'), '地图加载失败：请检查高德 Key 是否正确、Key 是否绑定了当前域名。' + e.message);
+  }
+}
+
+/* ---------- 定位 + 罗盘 ---------- */
+function requestLocation() {
+  if (!state.amapReady) { showMsg($('home-msg'), '地图还没好，等一下再点。'); return; }
+  // 罗盘权限（iOS 风格，需在用户手势里调用）
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission().catch(function () {});
+    }
+  } catch (e) {}
+  $('loc-status').textContent = '正在定位…';
+  state.geolocation.getCurrentPosition(function (status, result) {
+    if (status === 'complete') {
+      onPosition(result.position.lng, result.position.lat, result.accuracy);
+      if (result.addressComponent && result.addressComponent.city) {
+        state.city = result.addressComponent.city;
+      }
+      $('loc-status').textContent = '定位正常';
+      $('loc-status').classList.add('ok');
+      $('btn-enable-loc').textContent = '定位已开启';
+      $('btn-enable-loc').disabled = true;
+      startLocPolling();
+      showMsg($('home-msg'), '');
+    } else {
+      $('loc-status').textContent = '定位失败';
+      $('loc-status').classList.add('err');
+      showMsg($('home-msg'), '定位失败：' + (result && result.message ? result.message : '请检查位置权限'));
+    }
+  });
+}
+function startLocPolling() {
+  if (state.locTimer) return;
+  state.locTimer = setInterval(function () {
+    if (state.demo) return;
+    state.geolocation.getCurrentPosition(function (status, result) {
+      if (status === 'complete') onPosition(result.position.lng, result.position.lat, result.accuracy);
+    });
+  }, CONFIG.LOC_POLL_MS);
+}
+function onPosition(lng, lat, accuracy) {
+  state.position = [lng, lat];
+  cosLat = Math.cos(lat * Math.PI / 180);
+  if (state.posMarker) state.posMarker.setPosition(state.position);
+  if (state.follow && state.map && state.screen === 'nav') state.map.setCenter(state.position);
+  if (state.screen === 'nav' && state.route) updateNavProgress(state.position);
+}
+window.addEventListener('deviceorientation', function (e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+  else if (typeof e.alpha === 'number') h = (360 - e.alpha) % 360;
+  if (h == null) return;
+  state.heading = h;
+  if (state.posArrowEl) state.posArrowEl.style.transform = 'rotate(' + Math.round(h) + 'deg)';
+});
+
+/* ---------- 目的地搜索 ---------- */
+function doSearch() {
+  const kw = $('dest-input').value.trim();
+  if (!kw) { showMsg($('home-msg'), '先输入目的地。'); return; }
+  if (!state.amapReady) { showMsg($('home-msg'), '地图还没好（可能缺 Key），见 README。'); return; }
+  showMsg($('home-msg'), '正在搜索…');
+  try { state.placeSearch.setCity(state.city || '深圳'); } catch (e) {}
+  state.placeSearch.search(kw, function (status, result) {
+    if (status === 'complete' && result.poiList && result.poiList.pois && result.poiList.pois.length) {
+      renderResults(result.poiList.pois);
+      showMsg($('home-msg'), '');
+    } else {
+      showMsg($('home-msg'), '没搜到“' + kw + '”，换个词试试（比如加区名）。');
+    }
+  });
+}
+function renderResults(pois) {
+  const list = $('results-list');
+  list.innerHTML = '';
+  pois.forEach(function (poi) {
+    const b = document.createElement('button');
+    b.className = 'list-item';
+    const dist = (state.position && poi.location)
+      ? fmtDist(Math.hypot((poi.location.lng - state.position[0]) * 111320 * cosLat, (poi.location.lat - state.position[1]) * 110540))
+      : '';
+    b.innerHTML = '<div class="name"></div><div class="addr"></div>' + (dist ? '<div class="dist">距你约 ' + dist + '</div>' : '');
+    b.querySelector('.name').textContent = poi.name;
+    b.querySelector('.addr').textContent = poi.address || '';
+    b.addEventListener('click', function () {
+      state.destination = { name: poi.name, address: poi.address || '', lng: poi.location.lng, lat: poi.location.lat };
+      planRoute();
+    });
+    list.appendChild(b);
+  });
+  $('results-msg').textContent = '';
+  showScreen('results');
+}
+
+/* ---------- 路线规划 ---------- */
+function planRoute() {
+  if (!state.position) { showMsg($('home-msg'), '先点“启用定位”，拿到你的位置再规划。'); showScreen('home'); return; }
+  if (!state.destination) return;
+  if (!state.amapReady) { showMsg($('home-msg'), '地图还没好（可能缺 Key）。'); showScreen('home'); return; }
+  showScreen('nav');
+  $('nav-next').textContent = '正在规划路线…';
+  $('nav-next-dist').textContent = '';
+  state.driving.search(state.position, [state.destination.lng, state.destination.lat], function (status, result) {
+    if (status === 'complete' && result.routes && result.routes.length) {
+      buildRoute(result.routes[0]);
+      saveRecent(state.destination);
+      state.follow = true;
+      state.arrived = false;
+      state.offRoute = false;
+      state.currentStep = 0;
+      state.lastSpokenStep = -1;
+      $('offroute-banner').classList.add('hidden');
+      $('arrive-banner').classList.add('hidden');
+      drawRoute();
+      if (state.route && state.route.flat.length) {
+        state.map.setFitView([state.routeLine], false, [30, 90, 90, 30]);
+        setTimeout(function () { if (state.follow) state.map.setCenter(state.position); }, 1200);
+      }
+      updateNavProgress(state.position);
+    } else {
+      $('nav-next').textContent = '路线规划失败';
+      $('nav-next-dist').textContent = '换个目的地或稍后再试';
+    }
+  });
+}
+function buildRoute(r) {
+  const steps = r.steps || [];
+  const flat = [], pointStep = [], cum = [], stepEndCum = [];
+  let total = 0;
+  steps.forEach(function (st, si) {
+    let path = st.path && st.path.length ? st.path : null;
+    if (!path) path = [st.start_location, st.end_location].filter(Boolean);
+    path.forEach(function (p, pi) {
+      if (si > 0 && pi === 0) return; // 跳过与上一步重复的连接点
+      const ll = [p.lng, p.lat];
+      if (flat.length) {
+        const prev = flat[flat.length - 1];
+        total += Math.hypot((ll[0] - prev[0]) * 111320 * cosLat, (ll[1] - prev[1]) * 110540);
+      }
+      flat.push(ll);
+      pointStep.push(si);
+      cum.push(total);
+    });
+    stepEndCum.push(total);
+  });
+  state.route = {
+    distance: r.distance, time: r.time, steps: steps,
+    flat: flat, cum: cum, pointStep: pointStep, stepEndCum: stepEndCum, totalDist: total,
+  };
+}
+function drawRoute() {
+  if (!state.map || !state.route) return;
+  if (state.routeLine) state.map.remove(state.routeLine);
+  if (state.traveledLine) state.map.remove(state.traveledLine);
+  if (state.endMarker) state.map.remove(state.endMarker);
+  state.routeLine = new AMap.Polyline({
+    path: state.route.flat, strokeColor: '#2e7cf6', strokeWeight: 7,
+    strokeOpacity: 0.95, lineJoin: 'round', lineCap: 'round', zIndex: 50,
+  });
+  state.traveledLine = new AMap.Polyline({
+    path: [state.route.flat[0]], strokeColor: '#8a8a8a', strokeWeight: 7,
+    strokeOpacity: 0.9, lineJoin: 'round', lineCap: 'round', zIndex: 51,
+  });
+  state.endMarker = new AMap.Marker({
+    position: [state.destination.lng, state.destination.lat],
+    content: '<div style="width:26px;height:26px;border-radius:50%;background:#e5484d;border:3px solid #fff;box-shadow:0 0 8px rgba(0,0,0,.6)"></div>',
+    offset: new AMap.Pixel(-13, -13), zIndex: 60,
+  });
+  state.map.add([state.routeLine, state.traveledLine, state.endMarker]);
+}
+
+/* ---------- 逐向导航 ---------- */
+function nearestOnRoute(pos) {
+  const flat = state.route.flat;
+  let best = { dist: Infinity, seg: 0, t: 0 };
+  for (let i = 0; i < flat.length - 1; i++) {
+    const r = distPointSeg(pos, flat[i], flat[i + 1]);
+    if (r.dist < best.dist) best = { dist: r.dist, seg: i, t: r.t };
+  }
+  return best;
+}
+function arrowFor(text) {
+  const t = text || '';
+  if (/掉头/.test(t)) return '↩';
+  if (/左转|向左/.test(t)) return '↰';
+  if (/右转|向右/.test(t)) return '↱';
+  if (/靠左|左前方/.test(t)) return '↖';
+  if (/靠右|右前方/.test(t)) return '↗';
+  if (/到达|终点/.test(t)) return '◎';
+  return '↑';
+}
+function updateNavProgress(pos) {
+  const r = state.route;
+  if (!r || !r.flat.length) return;
+  const near = nearestOnRoute(pos);
+  // 已走距离（沿路线）
+  const segLen = Math.hypot(
+    (r.flat[near.seg + 1][0] - r.flat[near.seg][0]) * 111320 * cosLat,
+    (r.flat[near.seg + 1][1] - r.flat[near.seg][1]) * 110540);
+  const traveled = r.cum[near.seg] + near.t * segLen;
+  const remainTotal = Math.max(0, r.totalDist - traveled);
+  // 当前路段
+  let stepIdx = r.pointStep[Math.min(near.seg, r.pointStep.length - 1)];
+  if (near.t > 0.9 && near.seg + 1 < r.pointStep.length) stepIdx = r.pointStep[near.seg + 1];
+  state.currentStep = stepIdx;
+  // 已走过的线
+  if (state.traveledLine) {
+    const pts = r.flat.slice(0, near.seg + 1);
+    const proj = [
+      r.flat[near.seg][0] + (r.flat[near.seg + 1][0] - r.flat[near.seg][0]) * near.t,
+      r.flat[near.seg][1] + (r.flat[near.seg + 1][1] - r.flat[near.seg][1]) * near.t,
+    ];
+    pts.push(proj);
+    state.traveledLine.setPath(pts);
+  }
+  // 偏离判定
+  const off = near.dist > CONFIG.OFF_ROUTE_M;
+  if (off !== state.offRoute) {
+    state.offRoute = off;
+    $('offroute-banner').classList.toggle('hidden', !off);
+  }
+  // 到达判定
+  if (remainTotal <= CONFIG.ARRIVE_M && !state.arrived) {
+    state.arrived = true;
+    $('arrive-banner').classList.remove('hidden');
+    speak('已到达目的地附近');
+  }
+  // 下一步动作
+  const next = r.steps[stepIdx + 1];
+  if (state.arrived) {
+    $('nav-next').textContent = '已到达目的地';
+    $('nav-next-dist').textContent = state.destination ? state.destination.name : '';
+    $('nav-arrow').textContent = '◎';
+  } else if (next) {
+    const distToNext = Math.max(0, r.stepEndCum[stepIdx] - traveled);
+    $('nav-next').textContent = next.instruction || '继续行驶';
+    $('nav-next-dist').textContent = '约 ' + fmtDist(distToNext) + ' 后';
+    $('nav-arrow').textContent = arrowFor(next.action || next.instruction);
+  } else {
+    $('nav-next').textContent = '沿当前道路行驶';
+    $('nav-next-dist').textContent = '距终点 ' + fmtDist(remainTotal);
+    $('nav-arrow').textContent = '↑';
+  }
+  $('nav-remain-dist').textContent = fmtDist(remainTotal);
+  $('nav-eta').textContent = fmtTime(r.time * (remainTotal / Math.max(1, r.totalDist)));
+  const cur = r.steps[stepIdx];
+  $('nav-road').textContent = (cur && (cur.road || '')) || '--';
+  // 语音播报：进入新路段时报一次
+  if (!state.arrived && next && state.currentStep !== state.lastSpokenStep) {
+    state.lastSpokenStep = state.currentStep;
+    const distToNext = Math.max(0, r.stepEndCum[stepIdx] - traveled);
+    if (distToNext < 800) speak(next.instruction + '，约' + fmtDist(distToNext));
+  }
+}
+function recenterMap() {
+  state.follow = true;
+  if (state.position && state.map) state.map.setCenter(state.position);
+}
+function endNav() {
+  stopDemo();
+  if (state.routeLine) { state.map.remove(state.routeLine); state.routeLine = null; }
+  if (state.traveledLine) { state.map.remove(state.traveledLine); state.traveledLine = null; }
+  if (state.endMarker) { state.map.remove(state.endMarker); state.endMarker = null; }
+  state.route = null;
+  state.destination = null;
+  state.offRoute = false;
+  state.arrived = false;
+  try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {}
+  showScreen('home');
+  renderRecents();
+}
+
+/* ---------- 语音播报 ---------- */
+function speak(text) {
+  if (!state.voiceOn || !text) return;
+  try {
+    if (!('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'zh-CN';
+    window.speechSynthesis.speak(u);
+  } catch (e) { /* 眼镜端若不支持则静默跳过 */ }
+}
+
+/* ---------- 最近目的地 ---------- */
+function loadRecents() {
+  try { state.recents = JSON.parse(localStorage.getItem('nav_recents') || '[]'); } catch (e) { state.recents = []; }
+}
+function saveRecent(d) {
+  state.recents = state.recents.filter(function (x) { return x.name !== d.name; });
+  state.recents.unshift({ name: d.name, address: d.address || '', lng: d.lng, lat: d.lat });
+  state.recents = state.recents.slice(0, CONFIG.RECENT_MAX);
+  try { localStorage.setItem('nav_recents', JSON.stringify(state.recents)); } catch (e) {}
+}
+function renderRecents() {
+  const list = $('recent-list');
+  list.innerHTML = '';
+  if (!state.recents.length) {
+    list.innerHTML = '<div class="empty">还没有记录，搜过一次就会出现在这里</div>';
+  }
+  state.recents.forEach(function (rc) {
+    const b = document.createElement('button');
+    b.className = 'list-item';
+    b.innerHTML = '<div class="name"></div><div class="addr"></div>';
+    b.querySelector('.name').textContent = rc.name;
+    b.querySelector('.addr').textContent = rc.address || '';
+    b.addEventListener('click', function () {
+      state.destination = { name: rc.name, address: rc.address, lng: rc.lng, lat: rc.lat };
+      planRoute();
+    });
+    list.appendChild(b);
+  });
+  refreshFocusables();
+}
+
+/* ---------- 演示模式（不用开车也能看导航效果） ---------- */
+function startDemo() {
+  if (!state.amapReady) { showMsg($('home-msg'), '地图还没好（可能缺 Key）。'); return; }
+  state.demo = true;
+  state.position = [114.0285, 22.6088]; // 深圳北站附近
+  cosLat = Math.cos(state.position[1] * Math.PI / 180);
+  if (state.posMarker) state.posMarker.setPosition(state.position);
+  state.destination = { name: '世界之窗', address: '深圳市南山区华侨城', lng: 113.9736, lat: 22.5348 };
+  showMsg($('home-msg'), '演示模式：模拟车辆沿路线行驶');
+  planRoute();
+  // 规划好后沿路线推进
+  const wait = setInterval(function () {
+    if (!state.route) return;
+    clearInterval(wait);
+    let traveled = 0;
+    state.demoTimer = setInterval(function () {
+      traveled += CONFIG.DEMO_SPEED_MPS * 2;
+      if (traveled >= state.route.totalDist) { stopDemo(); return; }
+      const pos = pointAtDistance(traveled);
+      if (pos) onPosition(pos[0], pos[1], 10);
+    }, 2000);
+  }, 500);
+}
+function pointAtDistance(d) {
+  const r = state.route;
+  if (!r) return null;
+  for (let i = 0; i < r.cum.length - 1; i++) {
+    if (d <= r.cum[i + 1]) {
+      const segLen = r.cum[i + 1] - r.cum[i];
+      const t = segLen > 0 ? (d - r.cum[i]) / segLen : 0;
+      return [
+        r.flat[i][0] + (r.flat[i + 1][0] - r.flat[i][0]) * t,
+        r.flat[i][1] + (r.flat[i + 1][1] - r.flat[i][1]) * t,
+      ];
+    }
+  }
+  return r.flat[r.flat.length - 1];
+}
+function stopDemo() {
+  state.demo = false;
+  if (state.demoTimer) { clearInterval(state.demoTimer); state.demoTimer = null; }
+}
+
+/* ---------- 键盘 / D-pad ---------- */
+document.addEventListener('keydown', function (e) {
+  // 输入框正在编辑时，让系统输入法接管（回车由输入框自己的监听处理）
+  if (document.activeElement === $('dest-input')) return;
+  const k = e.key;
+  if (state.screen === 'nav') {
+    if (k === 'ArrowUp') { e.preventDefault(); if (state.map) state.map.setZoom((state.map.getZoom() || 16) + 1); }
+    else if (k === 'ArrowDown') { e.preventDefault(); if (state.map) state.map.setZoom((state.map.getZoom() || 16) - 1); }
+    else if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); moveFocus(k === 'ArrowRight' ? 1 : -1); }
+    else if (k === 'Enter') { e.preventDefault(); activateFocused(); }
+    else if (k === 'Escape') { e.preventDefault(); endNav(); }
+    return;
+  }
+  if (k === 'ArrowUp' || k === 'ArrowLeft') { e.preventDefault(); moveFocus(-1); }
+  else if (k === 'ArrowDown' || k === 'ArrowRight') { e.preventDefault(); moveFocus(1); }
+  else if (k === 'Enter') { e.preventDefault(); activateFocused(); }
+  else if (k === 'Escape') {
+    e.preventDefault();
+    if (state.screen === 'results') { showScreen('home'); renderRecents(); }
+  }
+});
+
+/* ---------- 事件绑定 ---------- */
+function bindEvents() {
+  $('btn-enable-loc').addEventListener('click', requestLocation);
+  $('btn-search').addEventListener('click', doSearch);
+  $('dest-input').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); this.blur(); doSearch(); }
+  });
+  $('dest-input').addEventListener('focus', function () { this.classList.add('focused'); });
+  $('dest-input').addEventListener('blur', function () { this.classList.remove('focused'); });
+  $('btn-back-home').addEventListener('click', function () { showScreen('home'); renderRecents(); });
+  $('btn-recenter').addEventListener('click', recenterMap);
+  $('btn-voice').addEventListener('click', function () {
+    state.voiceOn = !state.voiceOn;
+    this.textContent = '语音播报：' + (state.voiceOn ? '开' : '关');
+    if (!state.voiceOn) { try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) {} }
+  });
+  $('btn-end-nav').addEventListener('click', endNav);
+  // 演示按钮（动态加到首页底部）
+  const demo = document.createElement('button');
+  demo.id = 'btn-demo';
+  demo.className = 'btn ghost big';
+  demo.textContent = '演示模式（模拟开车看效果）';
+  demo.addEventListener('click', startDemo);
+  document.querySelector('.home-body').appendChild(demo);
+}
+
+/* ---------- 启动 ---------- */
+function init() {
+  loadRecents();
+  bindEvents();
+  renderRecents();
+  showScreen('home');
+  initMap();
+}
+document.addEventListener('DOMContentLoaded', init);
+
+</script>
+</body>
+</html>
